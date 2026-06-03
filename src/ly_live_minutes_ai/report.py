@@ -5,7 +5,7 @@ from pathlib import Path
 from docx import Document
 from docx.shared import Pt
 
-from .models import Transcript
+from .models import Transcript, format_seconds
 from .summarizer import SummaryResult
 
 
@@ -48,7 +48,9 @@ def write_docx_report(
         text = segment.text.strip()
         if not text:
             continue
-        document.add_paragraph(f"[{segment.start:.1f}-{segment.end:.1f}] {text}")
+        stamp = f"[{format_seconds(segment.start)}-{format_seconds(segment.end)}]"
+        speaker = f" {segment.speaker}：" if segment.speaker else " "
+        document.add_paragraph(f"{stamp}{speaker}{text}")
 
     document.save(target)
     return target

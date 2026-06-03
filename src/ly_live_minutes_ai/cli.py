@@ -50,14 +50,15 @@ def command_summarize(args: argparse.Namespace) -> None:
 
 
 def command_run(args: argparse.Namespace) -> None:
-    from .capture import record_audio
+    from .capture import acquire_audio
+    from .diarization import assign_speakers
     from .report import write_docx_report
     from .storage import save_transcript
     from .summarizer import summarize
     from .transcriber import transcribe_audio
 
     output = ensure_output_dir(args.output)
-    audio_path = record_audio(args.url, output / "audio.wav", duration=args.duration)
+    audio_path = acquire_audio(args.url, output / "audio.wav", duration=args.duration)
     transcript = transcribe_audio(
         audio_path,
         title=args.title,
@@ -66,6 +67,7 @@ def command_run(args: argparse.Namespace) -> None:
         device=args.device,
         compute_type=args.compute_type,
     )
+    assign_speakers(audio_path, transcript.segments, mode=args.diarize)
     transcript_path = save_transcript(transcript, output / "transcript.json")
     result = summarize(transcript, provider=args.summarizer, model=args.summary_model)
     (output / "summary.md").write_text(result.markdown, encoding="utf-8")
@@ -73,6 +75,13 @@ def command_run(args: argparse.Namespace) -> None:
     print(f"audio={audio_path}")
     print(f"transcript={transcript_path}")
     print(f"report={report_path}")
+
+
+def command_serve(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    print(f"WebUI 啟動中： http://{args.host}:{args.port}")
+    uvicorn.run("ly_live_minutes_ai.api:app", host=args.host, port=args.port, reload=args.reload)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -111,9 +120,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--model", default="small")
     run.add_argument("--device", default="auto")
     run.add_argument("--compute-type", default="auto")
+    run.add_argument("--diarize", choices=["off", "estimate", "pyannote"], default="estimate")
     run.add_argument("--output", default="outputs/session")
     add_common_summary_args(run)
     run.set_defaults(func=command_run)
+
+    serve = subparsers.add_parser("serve", help="Launch the live WebUI.")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--reload", action="store_true")
+    serve.set_defaults(func=command_serve)
     return parser
 
 

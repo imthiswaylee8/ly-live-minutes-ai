@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import threading
+import traceback
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import diarization
+from .capture import download_audio, probe_source
+from .live import stream_live_transcription
+from .models import TranscriptSegment, ensure_output_dir
+from .report import write_docx_report
+from .storage import save_transcript
+from .summarizer import SummaryResult, find_moda_mentions, summarize
+from .transcriber import transcribe_audio
+
+
+@dataclass
+class JobParams:
+    url: str
+    title: str = "立法院直播會議紀錄"
+    duration: int | None = 600
+    whisper_model: str = "small"
+    diarize: str = diarization.ESTIMATE
+    summarizer: str = "ollama"  # "ollama", "openai", or "none"
+    summary_model: str | None = None
+    hf_token: str | None = None
+    segment_seconds: int = 20  # live chunk length for rolling transcription
+
+
+class Job:
+    """A single transcription job plus its append-only event log.
+
+    Events are stored in a list guarded by a ``Condition`` so any number of
+    Server-Sent-Events consumers can replay the log from the start and then
+    block until new events arrive.
+    """
+
+    def __init__(self, job_id: str, params: JobParams, output_dir: Path) -> None:
+        self.id = job_id
+        self.params = params
+        self.output_dir = output_dir
+        self.events: list[dict[str, Any]] = []
+        self.artifacts: dict[str, str] = {}
+        self.done = False
+        self.cancel_event = threading.Event()
+        self._cond = threading.Condition()
+
+    def request_stop(self) -> None:
+        """Signal a live job to stop recording and wrap up with what it has."""
+        self.cancel_event.set()
+
+    def emit(self, event: dict[str, Any]) -> None:
+        with self._cond:
+            self.events.append(event)
+            self._cond.notify_all()
+
+    def emit_status(self, stage: str, message: str) -> None:
+        self.emit({"type": "status", "stage": stage, "message": message})
+
+    def finish(self) -> None:
+        with self._cond:
+            self.done = True
+            self._cond.notify_all()
+
+    def stream(self, heartbeat: float = 15.0) -> Iterator[dict[str, Any] | None]:
+        """Yield each event in order, then block for new ones until finished.
+
+        Yields ``None`` as a heartbeat when no event arrives within
+        ``heartbeat`` seconds so the HTTP connection stays open.
+        """
+        index = 0
+        while True:
+            with self._cond:
+                while index >= len(self.events) and not self.done:
+                    if not self._cond.wait(timeout=heartbeat):
+                        yield None  # heartbeat
+                pending = self.events[index:]
+                index = len(self.events)
+                finished = self.done
+            for event in pending:
+                yield event
+            if finished and index >= len(self.events):
+                return
+
+
+class JobManager:
+    def __init__(self, base_dir: str | Path = "outputs/web") -> None:
+        self.base_dir = Path(base_dir)
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+        # Serialize the heavy transcription stage so two jobs never load models
+        # and saturate CPU/RAM at the same time on a single local machine.
+        self._transcribe_lock = threading.Lock()
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def create(self, params: JobParams) -> Job:
+        job_id = uuid.uuid4().hex[:12]
+        output_dir = ensure_output_dir(self.base_dir / job_id)
+        job = Job(job_id, params, output_dir)
+        with self._lock:
+            self._jobs[job_id] = job
+        thread = threading.Thread(target=self._run, args=(job,), daemon=True)
+        thread.start()
+        return job
+
+    def _run(self, job: Job) -> None:
+        params = job.params
+        try:
+            self._process(job, params)
+        except Exception as exc:  # noqa: BLE001 - report any failure to the client
+            job.emit(
+                {
+                    "type": "error",
+                    "message": str(exc),
+                    "detail": traceback.format_exc(),
+                }
+            )
+        finally:
+            job.finish()
+
+    def _process(self, job: Job, params: JobParams) -> None:
+        output = job.output_dir
+
+        job.emit_status("capturing", "解析連結中…")
+        info = probe_source(params.url)
+        job.emit(
+            {
+                "type": "source",
+                "is_live": info.is_live,
+                "media_title": info.title,
+                "duration": info.duration,
+            }
+        )
+
+        # pyannote needs the whole audio file, which live streaming never keeps,
+        # so a live stream falls back to the incremental pause estimate.
+        effective_diarize = params.diarize
+        if info.is_live and params.diarize == diarization.PYANNOTE:
+            effective_diarize = diarization.ESTIMATE
+
+        turn_state = {"prev_end": None, "turn": 0}
+
+        def on_segment(segment: TranscriptSegment, index: int) -> None:
+            if effective_diarize == diarization.ESTIMATE:
+                turn_state["turn"] = diarization.next_estimated_speaker(
+                    segment, turn_state["prev_end"], turn_state["turn"]
+                )
+                turn_state["prev_end"] = segment.end
+            job.emit(
+                {
+                    "type": "segment",
+                    "index": index,
+                    "start": segment.start,
+                    "end": segment.end,
+                    "speaker": segment.speaker,
+                    "text": segment.text,
+                }
+            )
+
+        if info.is_live:
+            # Rolling chunk transcription: text appears within ~segment_seconds
+            # instead of after the full recording. The lock is taken per chunk
+            # inside stream_live_transcription, not for the whole session.
+            cap = f"，最長約 {params.duration} 秒（可隨時按停止）" if params.duration else "（可隨時按停止）"
+            job.emit_status(
+                "transcribing",
+                f"🔴 直播即時轉錄中，約 {params.segment_seconds} 秒後開始逐段顯示{cap}…",
+            )
+            transcript = stream_live_transcription(
+                params.url,
+                title=params.title,
+                work_dir=output,
+                model_size=params.whisper_model,
+                segment_seconds=params.segment_seconds,
+                max_duration=params.duration,
+                stop_event=job.cancel_event,
+                on_segment=on_segment,
+                on_status=lambda msg: job.emit_status("transcribing", msg),
+                transcribe_lock=self._transcribe_lock,
+            )
+        else:
+            job.emit_status("capturing", "下載影片音訊中…")
+            audio_path = download_audio(params.url, output / "audio.wav", duration=params.duration)
+            if not self._transcribe_lock.acquire(blocking=False):
+                job.emit_status("queued", "前一個轉錄任務進行中，排隊等待資源…")
+                self._transcribe_lock.acquire()
+            try:
+                job.emit_status("transcribing", "開始逐字稿轉錄，逐段顯示中…")
+                transcript = transcribe_audio(
+                    audio_path,
+                    title=params.title,
+                    source_url=params.url,
+                    model_size=params.whisper_model,
+                    on_segment=on_segment,
+                )
+            finally:
+                self._transcribe_lock.release()
+
+            if params.diarize == diarization.PYANNOTE:
+                job.emit_status("diarizing", "辨識發言者中…")
+                diarization.assign_speakers(
+                    audio_path,
+                    transcript.segments,
+                    mode=diarization.PYANNOTE,
+                    hf_token=params.hf_token,
+                )
+                job.emit(
+                    {
+                        "type": "respeaker",
+                        "segments": [
+                            {"index": i, "speaker": seg.speaker}
+                            for i, seg in enumerate(transcript.segments)
+                        ],
+                    }
+                )
+
+        transcript_path = save_transcript(transcript, output / "transcript.json")
+        job.artifacts["transcript"] = str(transcript_path)
+        job.emit({"type": "transcript_done", "count": len(transcript.segments)})
+
+        result: SummaryResult | None = None
+        if params.summarizer != "none":
+            job.emit_status("summarizing", "彙整會議紀錄摘要中…")
+            result = summarize(
+                transcript, provider=params.summarizer, model=params.summary_model
+            )
+            summary_path = output / "summary.md"
+            summary_path.write_text(result.markdown, encoding="utf-8")
+            job.artifacts["summary"] = str(summary_path)
+            job.emit(
+                {
+                    "type": "summary",
+                    "markdown": result.markdown,
+                    "moda_mentions": result.moda_mentions,
+                }
+            )
+
+        job.emit_status("reporting", "輸出 Word 報告中…")
+        report_input = result or SummaryResult(
+            markdown="（本次未產生 AI 摘要，僅輸出逐字稿。）",
+            moda_mentions=find_moda_mentions(transcript.text()),
+        )
+        report_path = write_docx_report(transcript, report_input, output / "report.docx")
+        job.artifacts["report"] = str(report_path)
+
+        job.emit(
+            {
+                "type": "done",
+                "report": str(report_path),
+                "transcript": str(transcript_path),
+                "summary": job.artifacts.get("summary"),
+            }
+        )

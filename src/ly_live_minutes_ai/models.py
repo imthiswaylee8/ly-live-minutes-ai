@@ -32,11 +32,15 @@ class Transcript:
         )
 
     def text(self) -> str:
-        return "\n".join(
-            f"[{format_seconds(item.start)}-{format_seconds(item.end)}] {item.text.strip()}"
-            for item in self.segments
-            if item.text.strip()
-        )
+        lines = []
+        for item in self.segments:
+            content = item.text.strip()
+            if not content:
+                continue
+            stamp = f"[{format_seconds(item.start)}-{format_seconds(item.end)}]"
+            speaker = f" {item.speaker}：" if item.speaker else " "
+            lines.append(f"{stamp}{speaker}{content}")
+        return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
