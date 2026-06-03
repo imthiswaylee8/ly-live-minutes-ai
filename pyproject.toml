@@ -1,0 +1,33 @@
+[project]
+name = "ly-live-minutes-ai"
+version = "0.1.0"
+description = "Open-source AI assistant for Taiwan Legislative Yuan live meeting transcription, MODA-focused summaries, and Word reports."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ly-live-minutes-ai contributors" }]
+dependencies = [
+  "fastapi>=0.111",
+  "uvicorn[standard]>=0.30",
+  "python-docx>=1.1",
+  "requests>=2.32",
+  "yt-dlp>=2025.1.0",
+  "faster-whisper>=1.1",
+  "openai>=1.50",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+ly-minutes = "ly_live_minutes_ai.cli:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
