@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ly-live-minutes-ai"
-version = "0.3.0"
+version = "0.3.1"
 description = "Open-source AI assistant for Taiwan Legislative Yuan live meeting transcription, MODA-focused summaries, and Word reports."
 readme = "README.md"
 requires-python = ">=3.10"

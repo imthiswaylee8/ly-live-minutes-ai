@@ -11,7 +11,7 @@ from .ivod import search_ivod
 from .jobs import JobManager, JobParams
 from .web import INDEX_HTML
 
-app = FastAPI(title="ly-live-minutes-ai", version="0.3.0")
+app = FastAPI(title="ly-live-minutes-ai", version="0.3.1")
 manager = JobManager()
 
 

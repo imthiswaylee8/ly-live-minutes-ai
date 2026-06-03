@@ -17,6 +17,29 @@ from .summarizer import SummaryResult, find_moda_mentions, summarize
 from .transcriber import transcribe_audio
 
 
+def _friendly_summary_error(provider: str, exc: Exception) -> str:
+    """Turn a raw summarizer exception into an actionable zh-TW message."""
+    text = str(exc)
+    tail = "逐字稿與 Word 報告仍已產生，可正常下載。"
+    if provider == "ollama":
+        if "404" in text:
+            return (
+                "無法產生 AI 摘要：Ollama 已啟動但找不到指定模型。"
+                "請先執行 `ollama pull llama3.1`，或在「摘要模型」欄填入已安裝的模型名稱。" + tail
+            )
+        if "Connection" in text or "Max retries" in text or "refused" in text:
+            return (
+                "無法產生 AI 摘要：連不上本機 Ollama（http://127.0.0.1:11434）。"
+                "請先安裝並啟動 Ollama，或把「會議摘要」改選「只要逐字稿」。" + tail
+            )
+        return f"無法產生 AI 摘要（Ollama）：{text}。" + tail
+    if provider == "openai":
+        if "OPENAI_API_KEY" in text:
+            return "無法產生 AI 摘要：未設定 OPENAI_API_KEY。" + tail
+        return f"無法產生 AI 摘要（OpenAI）：{text}。" + tail
+    return f"無法產生 AI 摘要：{text}。" + tail
+
+
 @dataclass
 class JobParams:
     url: str
@@ -260,19 +283,29 @@ class JobManager:
         result: SummaryResult | None = None
         if params.summarizer != "none":
             job.emit_status("summarizing", "彙整會議紀錄摘要中…")
-            result = summarize(
-                transcript, provider=params.summarizer, model=params.summary_model
-            )
-            summary_path = output / "summary.md"
-            summary_path.write_text(result.markdown, encoding="utf-8")
-            job.artifacts["summary"] = str(summary_path)
-            job.emit(
-                {
-                    "type": "summary",
-                    "markdown": result.markdown,
-                    "moda_mentions": result.moda_mentions,
-                }
-            )
+            try:
+                result = summarize(
+                    transcript, provider=params.summarizer, model=params.summary_model
+                )
+                summary_path = output / "summary.md"
+                summary_path.write_text(result.markdown, encoding="utf-8")
+                job.artifacts["summary"] = str(summary_path)
+                job.emit(
+                    {
+                        "type": "summary",
+                        "markdown": result.markdown,
+                        "moda_mentions": result.moda_mentions,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - summary is optional, keep transcript
+                # A failed summary must NOT discard the finished transcript/report.
+                result = None
+                job.emit(
+                    {
+                        "type": "summary_error",
+                        "message": _friendly_summary_error(params.summarizer, exc),
+                    }
+                )
 
         job.summary = result
         job.emit_status("reporting", "輸出 Word 報告中…")

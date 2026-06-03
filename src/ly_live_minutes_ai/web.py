@@ -170,6 +170,11 @@ INDEX_HTML = r"""<!doctype html>
         </select>
       </label>
 
+      <label>摘要模型（選填）
+        <input name="summary_model" placeholder="Ollama 例：llama3.1 / gemma2；OpenAI 例：gpt-4.1-mini">
+      </label>
+      <div class="hint">留空用預設。Ollama 需先 <code>ollama pull</code> 該模型；摘要失敗不影響逐字稿。</div>
+
       <button type="submit" id="start-btn">▶ 開始轉錄</button>
     </form>
 
@@ -440,6 +445,8 @@ el("job-form").addEventListener("submit", async (event) => {
   const form = new FormData(event.currentTarget);
   const payload = Object.fromEntries(form.entries());
   payload.duration = payload.duration ? Number(payload.duration) : null;
+  payload.segment_seconds = payload.segment_seconds ? Number(payload.segment_seconds) : 20;
+  payload.summary_model = payload.summary_model && payload.summary_model.trim() ? payload.summary_model.trim() : null;
 
   setStatus("建立任務中…", "run");
   let jobId;
@@ -503,6 +510,14 @@ function handleEvent(jobId, ev) {
       const chips = el("chips");
       chips.innerHTML = (ev.moda_mentions || [])
         .map(k => `<span class="chip">${escapeHtml(k)}</span>`).join("");
+      break;
+    }
+    case "summary_error": {
+      // 摘要失敗不中斷流程：以黃色提示顯示，逐字稿與 Word 仍會完成
+      el("tabs").classList.remove("hidden");
+      el("panel-summary").classList.remove("hidden");
+      el("summary").innerHTML = `<div style="background:#fef3c7;border:1px solid #fde68a;`
+        + `padding:12px;border-radius:8px;color:#92400e">⚠️ ${escapeHtml(ev.message || "摘要失敗")}</div>`;
       break;
     }
     case "done":

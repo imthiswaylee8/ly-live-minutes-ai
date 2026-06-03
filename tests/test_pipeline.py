@@ -88,6 +88,27 @@ def test_job_can_skip_summary(monkeypatch, fake_pipeline):
     assert "summary" not in job.artifacts
 
 
+def test_summary_failure_keeps_transcript_and_report(monkeypatch, fake_pipeline):
+    def boom(transcript, provider="ollama", model=None):
+        raise RuntimeError("404 Client Error: Not Found for url: .../api/generate")
+
+    monkeypatch.setattr(jobs, "summarize", boom)
+
+    manager = jobs.JobManager(base_dir=fake_pipeline / "sumfail")
+    job = manager.create(jobs.JobParams(url="https://youtu.be/x", title="測試", summarizer="ollama"))
+
+    events = [e for e in job.stream() if e is not None]
+    types = [e["type"] for e in events]
+
+    assert "summary_error" in types  # 有發出友善警告
+    assert "summary" not in types
+    assert "done" in types  # 任務仍正常結束
+    assert Path(job.artifacts["report"]).exists()  # 逐字稿與 Word 仍產生
+    assert Path(job.artifacts["transcript"]).exists()
+    msg = next(e["message"] for e in events if e["type"] == "summary_error")
+    assert "ollama pull" in msg.lower() or "404" in msg
+
+
 def test_apply_edits_updates_transcript_and_report(fake_pipeline):
     import json
 
