@@ -1,6 +1,10 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ly-live-minutes-ai"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-source AI assistant for Taiwan Legislative Yuan live meeting transcription, MODA-focused summaries, and Word reports."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,6 +32,9 @@ diarize = [
 
 [project.scripts]
 ly-minutes = "ly_live_minutes_ai.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 line-length = 100

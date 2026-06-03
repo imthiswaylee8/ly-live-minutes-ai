@@ -31,10 +31,12 @@ Live page / m3u8 / media URL
 - `diarization.py`: speaker labelling — pause-based estimate (default) or optional pyannote.
 - `summarizer.py`: builds the Legislative Yuan / MODA prompt and calls Ollama or OpenAI.
 - `report.py`: generates a Word document for manual editing.
-- `jobs.py`: background job manager with an append-only event log for Server-Sent Events; serializes the heavy transcription stage.
-- `web.py`: the single-page live browser UI (served at `/`).
+- `live.py`: rolling chunk transcription for live streams (record short segments, transcribe each as it lands, graceful stop).
+- `ivod.py`: Legislative Yuan IVOD search via the g0v open API (ly.govapi.tw v2).
+- `jobs.py`: background job manager with an append-only event log for Server-Sent Events; serializes the heavy transcription stage; keeps the transcript for proofreading re-saves.
+- `web.py`: the single-page live browser UI (served at `/`) — IVOD search, progress bar, inline proofreading.
 - `cli.py`: command-line workflow plus `serve` to launch the WebUI.
-- `api.py`: FastAPI app — job creation, SSE event stream, and artifact downloads.
+- `api.py`: FastAPI app — job creation, SSE event stream, stop, transcript edits, IVOD search, and artifact downloads.
 
 ## Live job flow (WebUI)
 
@@ -46,9 +48,8 @@ GET  /jobs/{id}/download/{kind} -> report.docx | transcript.json | summary.md
 
 ## Roadmap
 
-- Done: live streaming WebUI, background job queue, pause-based speaker estimate, normal-video (YouTube) support, model caching.
-- Add concurrent live chunk transcription (transcribe while still recording) for long hearings.
-- Add IVOD search integration and metadata import.
+- Done: live streaming WebUI, background job queue, pause-based speaker estimate, normal-video (YouTube) support, model caching, rolling live chunk transcription, IVOD search, inline proofreading, progress bar, Docker deployment.
 - Add report templates for committees, budget reviews, and interpellation sessions.
-- Add human correction workflow before final Word export.
+- Add IVOD metadata import (committee, session) into the report header.
 - Add automatic cleanup / retention policy for the `outputs/` directory.
+- Add concurrent transcribe-while-recording for the live path (currently chunked sequentially).

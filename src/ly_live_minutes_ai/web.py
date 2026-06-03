@@ -87,6 +87,27 @@ INDEX_HTML = r"""<!doctype html>
   .downloads a { text-decoration: none; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: .9rem; }
   .hidden { display: none; }
   .err-box { color: var(--err); white-space: pre-wrap; font-size: .85rem; }
+  /* 進度條 */
+  .progress { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 0 0 12px; }
+  .progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+  .progress-text { font-size: .78rem; color: var(--muted); margin: -8px 0 12px; }
+  /* IVOD 搜尋 */
+  .ivod { border: 1px dashed var(--accent); border-radius: 10px; padding: 12px; margin-bottom: 6px; background: var(--chip); }
+  .ivod-row { display: flex; gap: 8px; }
+  .ivod-row input { margin-top: 0; }
+  .ivod-row button { width: auto; margin-top: 0; padding: 0 16px; }
+  .ivod-results { margin-top: 10px; max-height: 220px; overflow-y: auto; }
+  .ivod-item { padding: 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+  .ivod-item:hover { background: #dbeafe; border-color: #bfdbfe; }
+  .ivod-item b { display: block; font-size: .85rem; }
+  .ivod-item span { color: var(--muted); font-size: .76rem; }
+  /* 逐字稿校對 */
+  .editbar { display: flex; align-items: center; gap: 10px; margin: 12px 0 6px; }
+  .editbar button { width: auto; margin: 0; padding: 8px 14px; font-size: .9rem; }
+  .save-msg { font-size: .82rem; color: var(--ok); }
+  .seg .txt[contenteditable] { outline: none; border-radius: 4px; padding: 0 2px; }
+  .seg .txt[contenteditable]:focus { background: #fef9c3; box-shadow: 0 0 0 2px #fde68a; }
+  .seg .spk[contenteditable]:focus { outline: 2px solid #fff; }
 </style>
 </head>
 <body>
@@ -98,10 +119,18 @@ INDEX_HTML = r"""<!doctype html>
   <div class="grid">
     <!-- 左側：設定表單 -->
     <form id="job-form" class="card">
+      <div class="ivod">
+        <div class="ivod-row">
+          <input id="ivod-q" placeholder="🔎 搜尋立法院 IVOD 會議（關鍵字 / 委員 / 議題）">
+          <button type="button" id="ivod-btn">搜尋</button>
+        </div>
+        <div class="ivod-results" id="ivod-results"></div>
+      </div>
+
       <label>影片 / 直播連結
         <input name="url" placeholder="https://www.youtube.com/watch?v=… 或 IVOD 連結" required>
       </label>
-      <div class="hint">支援直播 HLS、國會頻道、IVOD，以及一般 YouTube 影片。</div>
+      <div class="hint">支援直播 HLS、國會頻道、IVOD，以及一般 YouTube 影片；或用上方搜尋直接帶入。</div>
 
       <label>會議標題
         <input name="title" value="立法院數發部相關會議" required>
@@ -152,6 +181,15 @@ INDEX_HTML = r"""<!doctype html>
         <button type="button" id="stop-btn" class="stop-btn hidden">⏹ 停止</button>
       </div>
       <div class="meta" id="meta"></div>
+
+      <div class="progress hidden" id="progress-bar"><i id="progress-fill"></i></div>
+      <div class="progress-text hidden" id="progress-text"></div>
+
+      <div class="editbar hidden" id="editbar">
+        <button type="button" id="save-btn">💾 儲存校對</button>
+        <span class="hint" style="margin:0">點逐字稿文字即可直接修改</span>
+        <span class="save-msg" id="save-msg"></span>
+      </div>
 
       <div class="transcript" id="transcript">
         <div class="placeholder">逐字稿會在這裡逐段即時浮現…</div>
@@ -207,11 +245,22 @@ function addSegment(ev) {
   const row = document.createElement("div");
   row.className = "seg";
   const spkHtml = ev.speaker
-    ? `<span class="spk" style="background:${speakerColor(ev.speaker)}">${ev.speaker}</span>` : "";
-  row.innerHTML = `<span class="ts">${fmt(ev.start)}</span>${spkHtml}<span class="txt">${escapeHtml(ev.text)}</span>`;
+    ? `<span class="spk" contenteditable="true" style="background:${speakerColor(ev.speaker)}">${escapeHtml(ev.speaker)}</span>`
+    : "";
+  row.innerHTML = `<span class="ts">${fmt(ev.start)}</span>${spkHtml}`
+    + `<span class="txt" contenteditable="true">${escapeHtml(ev.text)}</span>`;
   t.appendChild(row);
   segNodes[ev.index] = row;
   t.scrollTop = t.scrollHeight;
+  updateProgress(ev.end);
+}
+
+let progressTotal = 0;
+function updateProgress(end) {
+  if (!progressTotal || !end) return;
+  const pct = Math.max(0, Math.min(100, (end / progressTotal) * 100));
+  el("progress-fill").style.width = pct.toFixed(1) + "%";
+  el("progress-text").textContent = `進度約 ${pct.toFixed(0)}%（${fmt(end)} / ${fmt(progressTotal)}）`;
 }
 
 function respeaker(segments) {
@@ -293,6 +342,79 @@ el("stop-btn").addEventListener("click", async () => {
   try { await fetch(`/jobs/${currentJobId}/stop`, { method: "POST" }); } catch (e) {}
 });
 
+// IVOD 會議搜尋
+async function doIvodSearch() {
+  const q = el("ivod-q").value.trim();
+  if (!q) return;
+  const box = el("ivod-results");
+  box.innerHTML = '<div class="ivod-item">搜尋中…</div>';
+  try {
+    const res = await fetch(`/ivod/search?q=${encodeURIComponent(q)}&limit=20`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    renderIvod((await res.json()).results || []);
+  } catch (e) {
+    box.innerHTML = `<div class="ivod-item">查詢失敗：${escapeHtml(e.message)}</div>`;
+  }
+}
+function renderIvod(results) {
+  const box = el("ivod-results");
+  if (!results.length) { box.innerHTML = '<div class="ivod-item">查無結果</div>'; return; }
+  box.innerHTML = "";
+  results.forEach((r) => {
+    const item = document.createElement("div");
+    item.className = "ivod-item";
+    const mins = r.duration ? `・約 ${Math.round(r.duration / 60)} 分` : "";
+    item.innerHTML = `<b>${escapeHtml(r.meeting || "（會議）")}</b>`
+      + `<span>${escapeHtml(r.date || "")}　${escapeHtml(r.speaker || "")}${mins}</span>`;
+    item.addEventListener("click", () => {
+      document.querySelector('input[name=url]').value = r.video_url;
+      const title = `${r.meeting || "立法院會議"}${r.speaker ? "－" + r.speaker : ""}`;
+      document.querySelector('input[name=title]').value = title.slice(0, 80);
+      box.querySelectorAll(".ivod-item").forEach((n) => (n.style.background = ""));
+      item.style.background = "#bfdbfe";
+    });
+    box.appendChild(item);
+  });
+}
+el("ivod-btn").addEventListener("click", doIvodSearch);
+el("ivod-q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); doIvodSearch(); }
+});
+
+// 逐字稿校對儲存
+el("save-btn").addEventListener("click", async () => {
+  if (!currentJobId) return;
+  const segments = [];
+  for (const k in segNodes) {
+    const row = segNodes[k];
+    const txt = row.querySelector(".txt");
+    const spk = row.querySelector(".spk");
+    segments.push({
+      index: Number(k),
+      text: txt ? txt.textContent : "",
+      speaker: spk ? spk.textContent.trim() : null,
+    });
+  }
+  el("save-btn").disabled = true;
+  el("save-msg").textContent = "儲存中…";
+  el("save-msg").style.color = "var(--muted)";
+  try {
+    const res = await fetch(`/jobs/${currentJobId}/transcript`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ segments }),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    el("save-msg").style.color = "var(--ok)";
+    el("save-msg").textContent = `✓ 已儲存（${data.count} 段），下載檔已更新`;
+  } catch (e) {
+    el("save-msg").style.color = "var(--err)";
+    el("save-msg").textContent = "儲存失敗：" + e.message;
+  } finally {
+    el("save-btn").disabled = false;
+  }
+});
+
 el("job-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   // 重置畫面
@@ -307,6 +429,12 @@ el("job-form").addEventListener("submit", async (event) => {
   el("stop-btn").classList.add("hidden");
   el("stop-btn").disabled = false;
   el("stop-btn").textContent = "⏹ 停止";
+  el("editbar").classList.add("hidden");
+  el("save-msg").textContent = "";
+  el("progress-bar").classList.add("hidden");
+  el("progress-text").classList.add("hidden");
+  el("progress-fill").style.width = "0";
+  progressTotal = 0;
   if (evtSource) evtSource.close();
 
   const form = new FormData(event.currentTarget);
@@ -351,6 +479,11 @@ function handleEvent(jobId, ev) {
       const dur = ev.duration ? `，長度約 ${fmt(ev.duration)}` : "";
       el("meta").textContent = `${kind}${ev.media_title ? "：" + ev.media_title : ""}${dur}`;
       if (ev.is_live) el("stop-btn").classList.remove("hidden");  // 直播才需要手動停止
+      if (ev.max_seconds) {
+        progressTotal = ev.max_seconds;
+        el("progress-bar").classList.remove("hidden");
+        el("progress-text").classList.remove("hidden");
+      }
       break;
     }
     case "segment":
@@ -361,6 +494,7 @@ function handleEvent(jobId, ev) {
       break;
     case "transcript_done":
       setStatus(`逐字稿完成，共 ${ev.count} 段`, "run");
+      el("editbar").classList.remove("hidden");  // 可開始校對
       break;
     case "summary": {
       el("tabs").classList.remove("hidden");
@@ -373,7 +507,9 @@ function handleEvent(jobId, ev) {
     }
     case "done":
       setStatus("✓ 全部完成", "ok");
+      if (progressTotal) { el("progress-fill").style.width = "100%"; }
       buildDownloads(jobId, ev);
+      el("editbar").classList.remove("hidden");
       el("start-btn").disabled = false;
       el("stop-btn").classList.add("hidden");
       if (evtSource) evtSource.close();

@@ -88,6 +88,22 @@ def test_job_can_skip_summary(monkeypatch, fake_pipeline):
     assert "summary" not in job.artifacts
 
 
+def test_apply_edits_updates_transcript_and_report(fake_pipeline):
+    import json
+
+    manager = jobs.JobManager(base_dir=fake_pipeline / "edit")
+    job = manager.create(jobs.JobParams(url="https://youtu.be/x", title="測試", summarizer="none"))
+    list(job.stream())  # 跑到完成
+
+    count = job.apply_edits([{"index": 0, "text": "已校對的內容", "speaker": "主席"}])
+    assert count == 2
+
+    data = json.loads(Path(job.artifacts["transcript"]).read_text(encoding="utf-8"))
+    assert data["segments"][0]["text"] == "已校對的內容"
+    assert data["segments"][0]["speaker"] == "主席"
+    assert Path(job.artifacts["report"]).exists()
+
+
 def test_live_job_uses_streaming_path(monkeypatch, tmp_path):
     captured = {}
 

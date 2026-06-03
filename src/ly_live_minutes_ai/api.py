@@ -7,10 +7,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .ivod import search_ivod
 from .jobs import JobManager, JobParams
 from .web import INDEX_HTML
 
-app = FastAPI(title="ly-live-minutes-ai", version="0.2.0")
+app = FastAPI(title="ly-live-minutes-ai", version="0.3.0")
 manager = JobManager()
 
 
@@ -24,6 +25,16 @@ class RunRequest(BaseModel):
     summary_model: str | None = None
     hf_token: str | None = None
     segment_seconds: int = Field(default=20, ge=5, le=120, description="Live chunk length in seconds.")
+
+
+class SegmentEdit(BaseModel):
+    index: int
+    text: str | None = None
+    speaker: str | None = None
+
+
+class TranscriptEdit(BaseModel):
+    segments: list[SegmentEdit]
 
 
 _DOWNLOADS = {
@@ -67,6 +78,28 @@ def stop_job(job_id: str) -> dict[str, str]:
         raise HTTPException(status_code=404, detail="Job not found")
     job.request_stop()
     return {"status": "stopping"}
+
+
+@app.post("/jobs/{job_id}/transcript")
+def save_transcript_edits(job_id: str, edits: TranscriptEdit) -> dict[str, object]:
+    job = manager.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.transcript is None:
+        raise HTTPException(status_code=409, detail="Transcript not ready")
+    payload = [edit.model_dump(exclude_none=True) for edit in edits.segments]
+    count = job.apply_edits(payload)
+    return {"status": "saved", "count": count}
+
+
+@app.get("/ivod/search")
+def ivod_search(q: str, limit: int = 20) -> dict[str, object]:
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="Empty query")
+    try:
+        return {"results": search_ivod(q, limit=limit)}
+    except Exception as exc:  # noqa: BLE001 - surface a clean error to the UI
+        raise HTTPException(status_code=502, detail=f"IVOD 查詢失敗：{exc}") from exc
 
 
 @app.get("/jobs/{job_id}/events")

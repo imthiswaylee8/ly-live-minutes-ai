@@ -7,8 +7,10 @@
 ## 功能
 
 - 從立法院直播頁、國會頻道頁、HLS/m3u8 或**一般 YouTube 影片** URL 擷取音訊（自動分辨直播與一般影片）。
+- **IVOD 會議搜尋**：在 WebUI 輸入關鍵字/委員/議題，直接從立法院 IVOD 找到會議並一鍵帶入。
 - 使用 faster-whisper 產生繁體中文逐字稿。
-- **即時 WebUI**：貼上連結就開始，逐字稿逐段即時浮現，含時間碼與發言者標記。
+- **即時 WebUI**：貼上連結就開始，逐字稿逐段即時浮現，含時間碼、發言者標記與**進度條**。
+- **逐字稿即時校對**：直接在畫面上修改文字/發言者，一鍵儲存並更新逐字稿與 Word。
 - 發言者標記支援「停頓估計」（免額外安裝）或 pyannote 真辨識（選用）。
 - 使用 Ollama 或 OpenAI API 綜整摘要、會議紀錄、決議與後續追蹤事項。
 - 針對數位發展部、資安、AI、個資、數位服務、通訊傳播等關鍵議題標記重點。
@@ -59,7 +61,21 @@ ly-minutes serve
 > 發言者「停頓估計」是依停頓自動分段的**估計值**，非真實身分辨識；需要精準辨識請改用 pyannote
 > （`pip install -e .[diarize]`，並設定 `HUGGINGFACE_TOKEN`，UI 發言者選「pyannote 真辨識」）。
 
-## 快速開始
+## 🐳 用 Docker 一鍵部署（最省事）
+
+已內含 ffmpeg，並附本機 Ollama 摘要服務：
+
+```bash
+docker compose up -d
+# 首次拉摘要模型（選用）：
+docker compose exec ollama ollama pull llama3.1
+```
+
+開啟 <http://localhost:8000> 即可。模型權重與產出檔以 volume 留存，重啟不必重新下載。
+
+> 只要 WebUI、不要 Ollama：`docker build -t ly-minutes . && docker run -p 8000:8000 ly-minutes`，摘要選「只要逐字稿」。
+
+## 快速開始（原生安裝）
 
 ### 1. 安裝系統工具（ffmpeg）
 
@@ -118,7 +134,10 @@ ly-minutes serve
 |------|------|------|
 | POST | `/jobs` | 建立轉錄任務，回傳 `job_id` |
 | GET | `/jobs/{id}/events` | Server-Sent Events 即時串流（狀態、逐字稿片段、摘要、完成） |
+| POST | `/jobs/{id}/stop` | 停止進行中的直播轉錄 |
+| POST | `/jobs/{id}/transcript` | 儲存逐字稿校對，重寫逐字稿與 Word |
 | GET | `/jobs/{id}/download/{report\|transcript\|summary}` | 下載產出檔 |
+| GET | `/ivod/search?q=關鍵字` | 搜尋立法院 IVOD 會議 |
 
 ## ⚙️ 本機端最佳化與離線運作
 

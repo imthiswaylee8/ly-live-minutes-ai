@@ -46,11 +46,41 @@ class Job:
         self.artifacts: dict[str, str] = {}
         self.done = False
         self.cancel_event = threading.Event()
+        # Kept so the proofreading endpoint can re-save edits and rebuild the report.
+        self.transcript: Any = None
+        self.summary: SummaryResult | None = None
         self._cond = threading.Condition()
 
     def request_stop(self) -> None:
         """Signal a live job to stop recording and wrap up with what it has."""
         self.cancel_event.set()
+
+    def apply_edits(self, edits: list[dict[str, Any]]) -> int:
+        """Apply human corrections to the transcript, then re-save it and the report.
+
+        ``edits`` is a list of ``{"index", "text", "speaker"}`` items. Returns the
+        number of segments after editing.
+        """
+        if self.transcript is None:
+            raise ValueError("Transcript is not ready yet.")
+        segments = self.transcript.segments
+        for edit in edits:
+            index = edit.get("index")
+            if not isinstance(index, int) or not (0 <= index < len(segments)):
+                continue
+            if "text" in edit:
+                segments[index].text = str(edit["text"]).strip()
+            if "speaker" in edit:
+                speaker = str(edit["speaker"]).strip()
+                segments[index].speaker = speaker or None
+
+        save_transcript(self.transcript, self.output_dir / "transcript.json")
+        report_input = self.summary or SummaryResult(
+            markdown="（本次未產生 AI 摘要，僅輸出逐字稿。）",
+            moda_mentions=find_moda_mentions(self.transcript.text()),
+        )
+        write_docx_report(self.transcript, report_input, self.output_dir / "report.docx")
+        return len(segments)
 
     def emit(self, event: dict[str, Any]) -> None:
         with self._cond:
@@ -135,6 +165,8 @@ class JobManager:
                 "is_live": info.is_live,
                 "media_title": info.title,
                 "duration": info.duration,
+                # progress reference: live caps at duration, video uses its own length
+                "max_seconds": params.duration if info.is_live else info.duration,
             }
         )
 
@@ -222,6 +254,7 @@ class JobManager:
 
         transcript_path = save_transcript(transcript, output / "transcript.json")
         job.artifacts["transcript"] = str(transcript_path)
+        job.transcript = transcript
         job.emit({"type": "transcript_done", "count": len(transcript.segments)})
 
         result: SummaryResult | None = None
@@ -241,6 +274,7 @@ class JobManager:
                 }
             )
 
+        job.summary = result
         job.emit_status("reporting", "輸出 Word 報告中…")
         report_input = result or SummaryResult(
             markdown="（本次未產生 AI 摘要，僅輸出逐字稿。）",

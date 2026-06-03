@@ -1,0 +1,31 @@
+# 一鍵本機部署：WebUI + 本機 Ollama 摘要
+# 啟動：docker compose up -d
+# 首次需拉摘要模型：docker compose exec ollama ollama pull llama3.1
+# WebUI：http://localhost:8000
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - hf-cache:/root/.cache/huggingface   # 模型快取常駐，免重複下載
+      - ./outputs:/app/outputs              # 產出檔留存本機
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      # 若改用 OpenAI，取消下一行註解並填入金鑰：
+      # - OPENAI_API_KEY=sk-...
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  hf-cache:
+  ollama:
