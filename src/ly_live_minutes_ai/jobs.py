@@ -10,7 +10,7 @@ from typing import Any, Iterator
 from . import diarization
 from .capture import download_audio, probe_source
 from .live import stream_live_transcription
-from .models import TranscriptSegment, ensure_output_dir
+from .models import Transcript, TranscriptSegment, ensure_output_dir
 from .report import write_docx_report
 from .storage import save_transcript
 from .summarizer import SummaryResult, find_moda_mentions, summarize
@@ -97,13 +97,22 @@ class Job:
                 speaker = str(edit["speaker"]).strip()
                 segments[index].speaker = speaker or None
 
-        save_transcript(self.transcript, self.output_dir / "transcript.json")
+        # Snapshot the segment list so saving is safe even if a live job is
+        # still appending new segments concurrently.
+        snapshot = Transcript(
+            title=self.transcript.title,
+            source_url=self.transcript.source_url,
+            language=self.transcript.language,
+            created_at=self.transcript.created_at,
+            segments=list(segments),
+        )
+        save_transcript(snapshot, self.output_dir / "transcript.json")
         report_input = self.summary or SummaryResult(
             markdown="（本次未產生 AI 摘要，僅輸出逐字稿。）",
-            moda_mentions=find_moda_mentions(self.transcript.text()),
+            moda_mentions=find_moda_mentions(snapshot.text()),
         )
-        write_docx_report(self.transcript, report_input, self.output_dir / "report.docx")
-        return len(segments)
+        write_docx_report(snapshot, report_input, self.output_dir / "report.docx")
+        return len(snapshot.segments)
 
     def emit(self, event: dict[str, Any]) -> None:
         with self._cond:
@@ -199,6 +208,9 @@ class JobManager:
         if info.is_live and params.diarize == diarization.PYANNOTE:
             effective_diarize = diarization.ESTIMATE
 
+        # Build the job's transcript live so proofreading can be saved at any
+        # time, even while transcription is still streaming.
+        job.transcript = Transcript.create(title=params.title, source_url=params.url)
         turn_state = {"prev_end": None, "turn": 0}
 
         def on_segment(segment: TranscriptSegment, index: int) -> None:
@@ -207,6 +219,7 @@ class JobManager:
                     segment, turn_state["prev_end"], turn_state["turn"]
                 )
                 turn_state["prev_end"] = segment.end
+            job.transcript.segments.append(segment)
             job.emit(
                 {
                     "type": "segment",

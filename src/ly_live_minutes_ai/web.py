@@ -408,6 +408,11 @@ el("save-btn").addEventListener("click", async () => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ segments }),
     });
+    if (res.status === 409) {
+      el("save-msg").style.color = "var(--warn)";
+      el("save-msg").textContent = "逐字稿尚未開始，請待文字出現後再儲存";
+      return;
+    }
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     el("save-msg").style.color = "var(--ok)";
@@ -495,6 +500,7 @@ function handleEvent(jobId, ev) {
     }
     case "segment":
       addSegment(ev);
+      el("editbar").classList.remove("hidden");  // 串流中即可邊看邊改、隨時儲存
       break;
     case "respeaker":
       respeaker(ev.segments);
