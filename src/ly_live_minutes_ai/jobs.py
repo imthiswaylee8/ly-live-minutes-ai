@@ -9,6 +9,7 @@ from typing import Any, Iterator
 
 from . import diarization
 from .capture import download_audio, probe_source
+from .cleanup import cleanup_outputs
 from .live import stream_live_transcription
 from .models import Transcript, TranscriptSegment, ensure_output_dir
 from .report import write_docx_report
@@ -162,6 +163,7 @@ class JobManager:
             return self._jobs.get(job_id)
 
     def create(self, params: JobParams) -> Job:
+        self._cleanup_stale_outputs()
         job_id = uuid.uuid4().hex[:12]
         output_dir = ensure_output_dir(self.base_dir / job_id)
         job = Job(job_id, params, output_dir)
@@ -170,6 +172,16 @@ class JobManager:
         thread = threading.Thread(target=self._run, args=(job,), daemon=True)
         thread.start()
         return job
+
+    def _cleanup_stale_outputs(self) -> None:
+        """Apply the retention policy, sparing directories of unfinished jobs."""
+        with self._lock:
+            active = {job_id for job_id, job in self._jobs.items() if not job.done}
+        try:
+            cleanup_outputs(self.base_dir, skip_names=active)
+        except OSError:
+            # Cleanup is best-effort; never block a new job on it.
+            pass
 
     def _run(self, job: Job) -> None:
         params = job.params

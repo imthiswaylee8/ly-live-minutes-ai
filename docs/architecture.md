@@ -48,8 +48,7 @@ GET  /jobs/{id}/download/{kind} -> report.docx | transcript.json | summary.md
 
 ## Roadmap
 
-- Done: live streaming WebUI, background job queue, pause-based speaker estimate, normal-video (YouTube) support, model caching, rolling live chunk transcription, IVOD search, inline proofreading, progress bar, Docker deployment.
+- Done: live streaming WebUI, background job queue, pause-based speaker estimate, normal-video (YouTube) support, model caching, rolling live chunk transcription, IVOD search, inline proofreading, progress bar, Docker deployment, automatic cleanup / retention policy for `outputs/` (`cleanup.py`, runs on each new web job; `ly-minutes cleanup`; tune via `LY_MINUTES_RETENTION_HOURS` / `LY_MINUTES_KEEP_LAST`).
 - Add report templates for committees, budget reviews, and interpellation sessions.
 - Add IVOD metadata import (committee, session) into the report header.
-- Add automatic cleanup / retention policy for the `outputs/` directory.
 - Add concurrent transcribe-while-recording for the live path (currently chunked sequentially).

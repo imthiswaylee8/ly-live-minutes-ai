@@ -77,6 +77,22 @@ def command_run(args: argparse.Namespace) -> None:
     print(f"report={report_path}")
 
 
+def command_cleanup(args: argparse.Namespace) -> None:
+    from .cleanup import cleanup_outputs
+
+    removed = cleanup_outputs(
+        args.dir,
+        max_age_hours=args.max_age_hours,
+        keep_last=args.keep_last,
+        dry_run=args.dry_run,
+    )
+    prefix = "would remove" if args.dry_run else "removed"
+    for path in removed:
+        print(f"{prefix}: {path}")
+    label = "directory" if len(removed) == 1 else "directories"
+    print(f"{prefix} {len(removed)} stale job {label} under {args.dir}")
+
+
 def command_serve(args: argparse.Namespace) -> None:
     import uvicorn
 
@@ -124,6 +140,17 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output", default="outputs/session")
     add_common_summary_args(run)
     run.set_defaults(func=command_run)
+
+    cleanup = subparsers.add_parser(
+        "cleanup", help="Delete stale job directories under the outputs folder."
+    )
+    cleanup.add_argument("--dir", default="outputs/web")
+    cleanup.add_argument("--max-age-hours", type=float, default=None,
+                         help="Delete directories older than this (default: env or 72).")
+    cleanup.add_argument("--keep-last", type=int, default=None,
+                         help="Always keep this many newest directories (default: env or 20).")
+    cleanup.add_argument("--dry-run", action="store_true")
+    cleanup.set_defaults(func=command_cleanup)
 
     serve = subparsers.add_parser("serve", help="Launch the live WebUI.")
     serve.add_argument("--host", default="127.0.0.1")

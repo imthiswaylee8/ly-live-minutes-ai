@@ -162,10 +162,27 @@ ly-minutes serve
 
 每次任務會產生（WebUI 任務位於 `outputs/web/<job_id>/`）：
 
-- `audio.wav`：擷取的音訊（檔案較大，長期使用可定期清理 `outputs/`）
+- `audio.wav`：擷取的音訊（檔案較大，會由保留政策自動清理）
 - `transcript.json`：逐字稿片段、時間碼與發言者
 - `summary.md`：中文會議摘要（未啟用摘要時不產生）
 - `report.docx`：可修改的 Word 報告
+
+### 自動清理（保留政策）
+
+WebUI 每次建立新任務時，會自動刪除 `outputs/web/` 下**超過 72 小時**的舊任務目錄，
+但一律保留**最近 20 筆**與進行中的任務。可用環境變數調整：
+
+```bash
+LY_MINUTES_RETENTION_HOURS=168   # 保留 7 天；設 0 完全停用自動清理
+LY_MINUTES_KEEP_LAST=50          # 無論多舊，一律保留最近 50 筆
+```
+
+也可以手動清理（`--dry-run` 先預覽會刪哪些）：
+
+```bash
+ly-minutes cleanup --dir outputs/web --max-age-hours 72 --keep-last 20 --dry-run
+ly-minutes cleanup --dir outputs/web --max-age-hours 72 --keep-last 20
+```
 
 ## 建議開源基礎
 
